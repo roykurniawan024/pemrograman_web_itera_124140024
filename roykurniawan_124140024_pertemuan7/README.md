@@ -67,6 +67,12 @@ Jalankan perintah berikut dari dalam folder `library_api/` untuk menerapkan tabe
 alembic -c development.ini upgrade head
 ```
 
+Jika ingin sekalian mengisi data awal (1 author dan 1 buku), jalankan:
+
+```bash
+python -m library_api.scripts.initialize_db development.ini
+```
+
 ## Menjalankan Server
 
 Pastikan virtual environment aktif dan berada di folder `library_api/`:
