@@ -22,7 +22,7 @@ def get_database_url():
     host = os.getenv('DB_HOST', 'localhost')
     port = os.getenv('DB_PORT', '5432')
     name = os.getenv('DB_NAME', 'library_api_db')
-    return f'postgresql://{user}:{password}@{host}:{port}/{name}'
+    return f'postgresql+psycopg2://{user}:{password}@{host}:{port}/{name}'
 
 def get_engine(settings, prefix='sqlalchemy.'):
     return engine_from_config(settings, prefix)
