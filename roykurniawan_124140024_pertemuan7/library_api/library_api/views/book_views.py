@@ -2,10 +2,9 @@ from json import JSONDecodeError
 
 from marshmallow import ValidationError
 from pyramid.view import view_config
-from sqlalchemy.orm import joinedload
 
-from ..models import Author, Book
 from ..schemas import book_schema, book_update_schema, books_schema
+from ..services import AuthorService, BookService
 
 def _parse_int_id(raw_id):
     try:
@@ -25,18 +24,8 @@ def _get_json_body(request):
 
 @view_config(route_name='books', request_method='GET', renderer='json')
 def get_books(request):
-    query = (
-        request.dbsession.query(Book)
-        .options(joinedload(Book.author))
-        .order_by(Book.id.asc())
-    )
-
     search = request.params.get('search', '').strip()
-    if search:
-        pattern = f'%{search}%'
-        query = query.filter(
-            Book.title.ilike(pattern) | Book.isbn.ilike(pattern)
-        )
+    author_id = None
 
     author_id_param = request.params.get('author_id')
     if author_id_param is not None and author_id_param.strip() != '':
@@ -47,9 +36,12 @@ def get_books(request):
                 'status': 'error',
                 'message': 'Parameter author_id harus berupa bilangan bulat positif.',
             }
-        query = query.filter(Book.author_id == author_id)
 
-    books = query.all()
+    books = BookService.get_all(
+        request.dbsession,
+        search=search,
+        author_id=author_id,
+    )
     return {
         'status': 'success',
         'total': len(books),
@@ -76,7 +68,7 @@ def create_book(request):
             'errors': err.messages,
         }
 
-    author = request.dbsession.get(Author, validated['author_id'])
+    author = AuthorService.get_by_id(request.dbsession, validated['author_id'])
     if not author:
         request.response.status = 404
         return {
@@ -84,23 +76,14 @@ def create_book(request):
             'message': f"Author dengan ID {validated['author_id']} tidak ditemukan.",
         }
 
-    existing_isbn = (
-        request.dbsession.query(Book)
-        .filter(Book.isbn == validated['isbn'])
-        .first()
-    )
-    if existing_isbn:
+    if BookService.get_by_isbn(request.dbsession, validated['isbn']):
         request.response.status = 409
         return {
             'status': 'error',
             'message': 'ISBN buku sudah terdaftar.',
         }
 
-    book = Book(**validated)
-    request.dbsession.add(book)
-    request.dbsession.flush()
-    request.dbsession.refresh(book)
-
+    book = BookService.create(request.dbsession, validated)
     request.response.status = 201
     return {
         'status': 'success',
@@ -115,12 +98,7 @@ def get_book_detail(request):
         request.response.status = 400
         return {'status': 'error', 'message': 'ID buku tidak valid.'}
 
-    book = (
-        request.dbsession.query(Book)
-        .options(joinedload(Book.author))
-        .filter(Book.id == book_id)
-        .first()
-    )
+    book = BookService.get_by_id(request.dbsession, book_id)
     if not book:
         request.response.status = 404
         return {'status': 'error', 'message': 'Buku tidak ditemukan.'}
@@ -137,7 +115,7 @@ def update_book(request):
         request.response.status = 400
         return {'status': 'error', 'message': 'ID buku tidak valid.'}
 
-    book = request.dbsession.get(Book, book_id)
+    book = BookService.get_by_id(request.dbsession, book_id)
     if not book:
         request.response.status = 404
         return {'status': 'error', 'message': 'Buku tidak ditemukan.'}
@@ -168,7 +146,7 @@ def update_book(request):
         }
 
     if 'author_id' in validated:
-        author = request.dbsession.get(Author, validated['author_id'])
+        author = AuthorService.get_by_id(request.dbsession, validated['author_id'])
         if not author:
             request.response.status = 404
             return {
@@ -177,10 +155,10 @@ def update_book(request):
             }
 
     if 'isbn' in validated and validated['isbn'] != book.isbn:
-        existing_isbn = (
-            request.dbsession.query(Book)
-            .filter(Book.isbn == validated['isbn'], Book.id != book.id)
-            .first()
+        existing_isbn = BookService.get_by_isbn(
+            request.dbsession,
+            validated['isbn'],
+            exclude_id=book.id,
         )
         if existing_isbn:
             request.response.status = 409
@@ -189,12 +167,7 @@ def update_book(request):
                 'message': 'ISBN buku sudah digunakan oleh buku lain.',
             }
 
-    for key, value in validated.items():
-        setattr(book, key, value)
-
-    request.dbsession.flush()
-    request.dbsession.refresh(book)
-
+    book = BookService.update(request.dbsession, book, validated)
     return {
         'status': 'success',
         'message': 'Buku berhasil diperbarui.',
@@ -208,14 +181,12 @@ def delete_book(request):
         request.response.status = 400
         return {'status': 'error', 'message': 'ID buku tidak valid.'}
 
-    book = request.dbsession.get(Book, book_id)
+    book = BookService.get_by_id(request.dbsession, book_id)
     if not book:
         request.response.status = 404
         return {'status': 'error', 'message': 'Buku tidak ditemukan.'}
 
-    request.dbsession.delete(book)
-    request.dbsession.flush()
-
+    BookService.delete(request.dbsession, book)
     return {
         'status': 'success',
         'message': f'Buku dengan ID {book_id} berhasil dihapus.',

@@ -3,13 +3,13 @@ from json import JSONDecodeError
 from marshmallow import ValidationError
 from pyramid.view import view_config
 
-from ..models import Author
 from ..schemas import (
     author_schema,
     author_update_schema,
     authors_schema,
     books_schema,
 )
+from ..services import AuthorService
 
 def _parse_int_id(raw_id):
     try:
@@ -29,16 +29,8 @@ def _get_json_body(request):
 
 @view_config(route_name='authors', request_method='GET', renderer='json')
 def get_authors(request):
-    query = request.dbsession.query(Author).order_by(Author.id.asc())
-
     search = request.params.get('search', '').strip()
-    if search:
-        pattern = f'%{search}%'
-        query = query.filter(
-            Author.name.ilike(pattern) | Author.email.ilike(pattern)
-        )
-
-    authors = query.all()
+    authors = AuthorService.get_all(request.dbsession, search=search)
     return {
         'status': 'success',
         'total': len(authors),
@@ -65,23 +57,14 @@ def create_author(request):
             'errors': err.messages,
         }
 
-    existing = (
-        request.dbsession.query(Author)
-        .filter(Author.email == validated['email'])
-        .first()
-    )
-    if existing:
+    if AuthorService.get_by_email(request.dbsession, validated['email']):
         request.response.status = 409
         return {
             'status': 'error',
             'message': 'Email author sudah terdaftar.',
         }
 
-    author = Author(**validated)
-    request.dbsession.add(author)
-    request.dbsession.flush()
-    request.dbsession.refresh(author)
-
+    author = AuthorService.create(request.dbsession, validated)
     request.response.status = 201
     return {
         'status': 'success',
@@ -96,7 +79,7 @@ def get_author_detail(request):
         request.response.status = 400
         return {'status': 'error', 'message': 'ID author tidak valid.'}
 
-    author = request.dbsession.get(Author, author_id)
+    author = AuthorService.get_by_id(request.dbsession, author_id)
     if not author:
         request.response.status = 404
         return {'status': 'error', 'message': 'Author tidak ditemukan.'}
@@ -115,7 +98,7 @@ def update_author(request):
         request.response.status = 400
         return {'status': 'error', 'message': 'ID author tidak valid.'}
 
-    author = request.dbsession.get(Author, author_id)
+    author = AuthorService.get_by_id(request.dbsession, author_id)
     if not author:
         request.response.status = 404
         return {'status': 'error', 'message': 'Author tidak ditemukan.'}
@@ -146,10 +129,10 @@ def update_author(request):
         }
 
     if 'email' in validated and validated['email'] != author.email:
-        existing = (
-            request.dbsession.query(Author)
-            .filter(Author.email == validated['email'], Author.id != author.id)
-            .first()
+        existing = AuthorService.get_by_email(
+            request.dbsession,
+            validated['email'],
+            exclude_id=author.id,
         )
         if existing:
             request.response.status = 409
@@ -158,12 +141,7 @@ def update_author(request):
                 'message': 'Email author sudah digunakan oleh author lain.',
             }
 
-    for key, value in validated.items():
-        setattr(author, key, value)
-
-    request.dbsession.flush()
-    request.dbsession.refresh(author)
-
+    author = AuthorService.update(request.dbsession, author, validated)
     return {
         'status': 'success',
         'message': 'Author berhasil diperbarui.',
@@ -177,14 +155,12 @@ def delete_author(request):
         request.response.status = 400
         return {'status': 'error', 'message': 'ID author tidak valid.'}
 
-    author = request.dbsession.get(Author, author_id)
+    author = AuthorService.get_by_id(request.dbsession, author_id)
     if not author:
         request.response.status = 404
         return {'status': 'error', 'message': 'Author tidak ditemukan.'}
 
-    request.dbsession.delete(author)
-    request.dbsession.flush()
-
+    AuthorService.delete(request.dbsession, author)
     return {
         'status': 'success',
         'message': f'Author dengan ID {author_id} berhasil dihapus.',
@@ -197,7 +173,7 @@ def get_author_books(request):
         request.response.status = 400
         return {'status': 'error', 'message': 'ID author tidak valid.'}
 
-    author = request.dbsession.get(Author, author_id)
+    author = AuthorService.get_by_id(request.dbsession, author_id)
     if not author:
         request.response.status = 404
         return {'status': 'error', 'message': 'Author tidak ditemukan.'}
